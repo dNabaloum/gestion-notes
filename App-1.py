@@ -88,44 +88,61 @@ elif choix == "Saisir Notes":
 
 # --- SECTION : TABLEAU DE BORD ---
 # --- SECTION : TABLEAU DE BORD ---
+# --- SECTION : TABLEAU DE BORD ---
 elif choix == "Tableau de bord":
-    st.subheader("📚 Consultation des documents et notes")
+    st.subheader("📚 Consultation et Gestion des données")
     
-    # Onglets pour séparer Notes et Sujets
     tab1, tab2 = st.tabs(["Tableau des Notes", "Liste des Sujets"])
     
     with tab1:
+        # On récupère les notes avec l'ID pour pouvoir les supprimer
         query = '''
-        SELECT eleves.nom, eleves.prenom, eleves.classe, sujets.titre, notes.note 
+        SELECT notes.id, eleves.nom, eleves.prenom, sujets.titre, notes.note 
         FROM notes 
         JOIN eleves ON notes.eleve_id = eleves.id 
         JOIN sujets ON notes.sujet_id = sujets.id
         '''
         df = pd.read_sql(query, conn)
+        
         if not df.empty:
-            st.dataframe(df)
+            st.dataframe(df.drop(columns=['id'])) # On affiche tout sauf l'ID technique
+            
+            st.write("---")
+            st.write("🗑️ **Zone de suppression**")
+            # Liste déroulante pour choisir quelle note supprimer
+            liste_suppr = df.apply(lambda x: f"ID:{x['id']} - {x['nom']} ({x['titre']}: {x['note']})", axis=1)
+            note_a_supprimer = st.selectbox("Sélectionnez une note à effacer", liste_suppr)
+            
+            if st.button("Confirmer la suppression de la note"):
+                id_to_del = note_a_supprimer.split("ID:")[1].split(" -")[0]
+                c.execute('DELETE FROM notes WHERE id = ?', (id_to_del,))
+                conn.commit()
+                st.warning(f"Note supprimée. Actualisez la page.")
+                st.rerun() # Relance l'app pour mettre à jour le tableau
         else:
             st.info("Aucune note enregistrée.")
 
     with tab2:
         st.write("Retrouvez ici les fichiers des devoirs :")
-        sujets_df = pd.read_sql('SELECT titre, matiere, fichier_path FROM sujets', conn)
+        sujets_df = pd.read_sql('SELECT id, titre, matiere, fichier_path FROM sujets', conn)
         
         if not sujets_df.empty:
             for index, row in sujets_df.iterrows():
-                col1, col2 = st.columns([3, 1])
+                col1, col2, col3 = st.columns([3, 1, 1])
                 col1.write(f"**{row['titre']}** ({row['matiere']})")
                 
-                # Bouton pour télécharger le fichier
+                # Bouton Ouvrir
                 if row['fichier_path'] and os.path.exists(row['fichier_path']):
                     with open(row['fichier_path'], "rb") as f:
-                        col2.download_button(
-                            label="Ouvrir",
-                            data=f,
-                            file_name=os.path.basename(row['fichier_path']),
-                            key=f"btn_{index}"
-                        )
-                else:
-                    col2.warning("Fichier introuvable")
+                        col2.download_button(label="Ouvrir", data=f, file_name=os.path.basename(row['fichier_path']), key=f"open_{row['id']}")
+                
+                # Bouton Supprimer le sujet
+                if col3.button("Supprimer", key=f"del_sujet_{row['id']}"):
+                    c.execute('DELETE FROM sujets WHERE id = ?', (row['id'],))
+                    c.execute('DELETE FROM notes WHERE sujet_id = ?', (row['id'],)) # Supprime aussi les notes liées
+                    conn.commit()
+                    if row['fichier_path'] and os.path.exists(row['fichier_path']):
+                        os.remove(row['fichier_path']) # Supprime le fichier physique
+                    st.rerun()
         else:
-            st.info("Aucun sujet stocké pour le moment.")
+            st.info("Aucun sujet stocké.")
