@@ -1,148 +1,197 @@
-
-
 import streamlit as st
 import sqlite3
 import pandas as pd
 import os
+from io import BytesIO
 
-# --- CONFIGURATION DE LA BASE DE DONNÉES ---
-conn = sqlite3.connect('gestion_scolaire.db', check_same_thread=False)
+# --- CONFIGURATION ---
+st.set_page_config(page_title="Gestion Scolaire Expert", layout="wide")
+
+# Connexion à la base de données (déplacé en haut pour être accessible partout)
+conn = sqlite3.connect('gestion_universitaire.db', check_same_thread=False)
 c = conn.cursor()
 
 def init_db():
-    c.execute('CREATE TABLE IF NOT EXISTS eleves (id INTEGER PRIMARY KEY, nom TEXT, prenom TEXT, classe TEXT)')
-    c.execute('CREATE TABLE IF NOT EXISTS sujets (id INTEGER PRIMARY KEY, titre TEXT, matiere TEXT, fichier_path TEXT)')
+    c.execute('CREATE TABLE IF NOT EXISTS eleves (id INTEGER PRIMARY KEY, nom TEXT, prenom TEXT, universite TEXT, classe TEXT)')
+    c.execute('CREATE TABLE IF NOT EXISTS sujets (id INTEGER PRIMARY KEY, titre TEXT, matiere TEXT, universite TEXT, fichier_path TEXT)')
     c.execute('''CREATE TABLE IF NOT EXISTS notes (
-                    id INTEGER PRIMARY KEY, 
-                    eleve_id INTEGER, 
-                    sujet_id INTEGER, 
-                    note REAL,
-                    FOREIGN KEY(eleve_id) REFERENCES eleves(id),
-                    FOREIGN KEY(sujet_id) REFERENCES sujets(id))''')
+                    id INTEGER PRIMARY KEY, eleve_id INTEGER, titre_note TEXT, note REAL,
+                    FOREIGN KEY(eleve_id) REFERENCES eleves(id))''')
     conn.commit()
 
 init_db()
 
-# --- INTERFACE STREAMLIT ---
-st.title("🎓 Gestionnaire de Notes & Sujets")
+# --- 1. SYSTÈME DE SÉCURITÉ ---
+def check_password():
+    if "password_correct" not in st.session_state:
+        st.session_state.password_correct = False
+    if st.session_state.password_correct:
+        return True
 
-menu = ["Tableau de bord", "Ajouter Élève", "Gérer Sujets", "Saisir Notes"]
-choix = st.sidebar.selectbox("Menu", menu)
+    st.markdown("### 🔒 Accès réservé à l'administration")
+    password = st.text_input("Entrez le code d'accès pour déverrouiller", type="password")
+    if st.button("Valider le code"):
+        if password == "2026": 
+            st.session_state.password_correct = True
+            st.rerun()
+        else:
+            st.error("Code incorrect.")
+    return False
 
-# --- SECTION : AJOUTER ÉLÈVE ---
-if choix == "Ajouter Élève":
-    st.subheader("Enregistrer un nouvel élève")
-    nom = st.text_input("Nom")
-    prenom = st.text_input("Prénom")
-    classe = st.selectbox("Classe", ["Licence 1", "Licence 2", "Licence 3"])
+# --- 2. GESTION DE LA NAVIGATION ---
+if "page" not in st.session_state:
+    st.session_state.page = "Accueil"
+
+with st.sidebar:
+    st.title("🚀 Menu Principal")
+    if st.button("🏠 Page d'Accueil"):
+        st.session_state.page = "Accueil"
+    if st.button("📊 Espace de Gestion"):
+        st.session_state.page = "Gestion"
     
-    if st.button("Sauvegarder l'élève"):
-        c.execute('INSERT INTO eleves (nom, prenom, classe) VALUES (?,?,?)', (nom, prenom, classe))
-        conn.commit()
-        st.success(f"Élève {prenom} {nom} ajouté avec succès !")
+    if st.session_state.get("password_correct"):
+        st.write("---")
+        if st.button("🚪 Se déconnecter"):
+            st.session_state.password_correct = False
+            st.session_state.page = "Accueil"
+            st.rerun()
 
-# --- SECTION : GÉRER SUJETS ---
-elif choix == "Gérer Sujets":
-    st.subheader("Stocker un nouveau sujet de devoir")
-    titre = st.text_input("Titre du devoir (ex: DST N°1)")
-    matiere = st.text_input("Matière")
-    fichier = st.file_uploader("Téléverser le sujet (PDF, Word)", type=['pdf', 'docx', 'txt'])
+# --- 3. AFFICHAGE DE LA PAGE D'ACCUEIL ---
+if st.session_state.page == "Accueil":
+    st.title("🌟 Bienvenue dans votre Application de Gestion Scolaire")
+    st.markdown("""
+    ### Plateforme de centralisation des données académiques
+    Cette application permet de piloter les résultats et les documents pour les établissements partenaires.
     
-    if st.button("Enregistrer le sujet"):
-        if fichier:
-            # Créer un dossier 'sujets' s'il n'existe pas
-            if not os.path.exists("sujets_archives"):
-                os.makedirs("sujets_archives")
+    **Vos outils :**
+    * **Gestion des universités** : Aube Nouvelle, UCAO, ISFP.
+    * **Suivi des notes** : Saisie par classe et exportation Excel.
+    * **Archives** : Stockage de tous vos documents.
+    
+    ---
+    *Propulsé par **Line Analytics**.*
+    """)
+    if st.button("Entrer dans l'espace de travail ➡️"):
+        st.session_state.page = "Gestion"
+        st.rerun()
+
+# --- 4. ESPACE DE GESTION (SÉCURISÉ) ---
+elif st.session_state.page == "Gestion":
+    if check_password():
+        # TOUT LE CODE CI-DESSOUS EST MAINTENANT PROTÉGÉ ET CACHÉ DE L'ACCUEIL
+        st.sidebar.title("🏫 Navigation")
+        univ_choisie = st.sidebar.selectbox("Choisir l'Université", ["Aube Nouvelle", "UCAO", "ISFP"])
+        menu = st.sidebar.radio("Options", ["Tableau de bord", "Saisie des Notes", "Importer Élèves (Excel)", "Gérer les Sujets", "Suppression"])
+
+        st.title(f"🎓 {univ_choisie}")
+
+        # SECTION 1 : TABLEAU DE BORD
+        if menu == "Tableau de bord":
+            st.subheader(f"📊 Dashboard - {univ_choisie}")
+            classe_view = st.selectbox("Filtrer par classe", ["Toutes", "L1", "L2", "L3", "M1", "M2"])
+            query = '''SELECT eleves.nom, eleves.prenom, eleves.classe, notes.titre_note, notes.note 
+                       FROM notes JOIN eleves ON notes.eleve_id = eleves.id 
+                       WHERE eleves.universite = ?'''
+            params = [univ_choisie]
+            if classe_view != "Toutes":
+                query += " AND eleves.classe = ?"
+                params.append(classe_view)
             
-            path = os.path.join("sujets_archives", fichier.name)
-            with open(path, "wb") as f:
-                f.write(fichier.getbuffer())
-            
-            c.execute('INSERT INTO sujets (titre, matiere, fichier_path) VALUES (?,?,?)', (titre, matiere, path))
-            conn.commit()
-            st.success("Sujet archivé !")
+            df = pd.read_sql(query, conn, params=params)
+            if not df.empty:
+                st.dataframe(df, use_container_width=True)
+                st.write("---")
+                try:
+                    buffer = BytesIO()
+                    with pd.ExcelWriter(buffer, engine='xlsxwriter') as writer:
+                        df.to_excel(writer, index=False, sheet_name='Notes')
+                    st.download_button(label="📥 Exporter en Excel (.xlsx)", data=buffer.getvalue(), 
+                                       file_name=f"Notes_{univ_choisie}.xlsx", mime="application/vnd.ms-excel")
+                except ImportError:
+                    st.download_button(label="📥 Exporter en CSV", data=df.to_csv(index=False).encode('utf-8'), 
+                                       file_name=f"Notes_{univ_choisie}.csv", mime="text/csv")
+            else:
+                st.info("Aucune donnée disponible.")
 
-# --- SECTION : SAISIR NOTES ---
-elif choix == "Saisir Notes":
-    st.subheader("Attribution des notes")
-    
-    # Récupération des données pour les menus déroulants
-    eleves = pd.read_sql('SELECT id, nom, prenom FROM eleves', conn)
-    sujets = pd.read_sql('SELECT id, titre FROM sujets', conn)
-    
-    if not eleves.empty and not sujets.empty:
-        eleve_nom = st.selectbox("Sélectionner l'élève", eleves['nom'] + " " + eleves['prenom'])
-        eleve_id = eleves.iloc[eleves[eleves['nom'] + " " + eleves['prenom'] == eleve_nom].index[0]]['id']
-        
-        sujet_titre = st.selectbox("Sélectionner le devoir", sujets['titre'])
-        sujet_id = sujets.iloc[sujets[sujets['titre'] == sujet_titre].index[0]]['id']
-        
-        note_valeur = st.number_input("Note obtenue", min_value=0.0, max_value=20.0, step=0.25)
-        
-        if st.button("Valider la note"):
-            c.execute('INSERT INTO notes (eleve_id, sujet_id, note) VALUES (?,?,?)', (int(eleve_id), int(sujet_id), note_valeur))
-            conn.commit()
-            st.success("Note enregistrée !")
-    else:
-        st.warning("Veuillez d'abord ajouter des élèves et des sujets.")
+        # SECTION 2 : SAISIE DES NOTES
+        elif menu == "Saisie des Notes":
+            st.subheader("📝 Saisie des notes")
+            classe_sel = st.selectbox("Classe", ["L1", "L2", "L3", "M1", "M2"])
+            titre_note = st.text_input("Titre de la note")
+            eleves = pd.read_sql('SELECT id, nom, prenom FROM eleves WHERE universite = ? AND classe = ?', 
+                                 conn, params=(univ_choisie, classe_sel))
+            if not eleves.empty:
+                with st.form("form_notes"):
+                    dict_notes = {}
+                    for i, row in eleves.iterrows():
+                        dict_notes[row['id']] = st.number_input(f"{row['nom']} {row['prenom']}", min_value=0.0, max_value=20.0, step=0.25)
+                    if st.form_submit_button("Enregistrer"):
+                        if titre_note:
+                            for e_id, val in dict_notes.items():
+                                c.execute('INSERT INTO notes (eleve_id, titre_note, note) VALUES (?,?,?)', (e_id, titre_note, val))
+                            conn.commit()
+                            st.success("Enregistré !")
+            else:
+                st.warning("Aucun élève trouvé.")
 
-# --- SECTION : TABLEAU DE BORD ---
-# --- SECTION : TABLEAU DE BORD ---
-# --- SECTION : TABLEAU DE BORD ---
-elif choix == "Tableau de bord":
-    st.subheader("📚 Consultation et Gestion des données")
-    
-    tab1, tab2 = st.tabs(["Tableau des Notes", "Liste des Sujets"])
-    
-    with tab1:
-        # On récupère les notes avec l'ID pour pouvoir les supprimer
-        query = '''
-        SELECT notes.id, eleves.nom, eleves.prenom, sujets.titre, notes.note 
-        FROM notes 
-        JOIN eleves ON notes.eleve_id = eleves.id 
-        JOIN sujets ON notes.sujet_id = sujets.id
-        '''
-        df = pd.read_sql(query, conn)
-        
-        if not df.empty:
-            st.dataframe(df.drop(columns=['id'])) # On affiche tout sauf l'ID technique
-            
-            st.write("---")
-            st.write("🗑️ **Zone de suppression**")
-            # Liste déroulante pour choisir quelle note supprimer
-            liste_suppr = df.apply(lambda x: f"ID:{x['id']} - {x['nom']} ({x['titre']}: {x['note']})", axis=1)
-            note_a_supprimer = st.selectbox("Sélectionnez une note à effacer", liste_suppr)
-            
-            if st.button("Confirmer la suppression de la note"):
-                id_to_del = note_a_supprimer.split("ID:")[1].split(" -")[0]
-                c.execute('DELETE FROM notes WHERE id = ?', (id_to_del,))
+        # SECTION 3 : IMPORTER
+        elif menu == "Importer Élèves (Excel)":
+            st.subheader("📥 Importation")
+            classe_dest = st.selectbox("Classe", ["L1", "L2", "L3", "M1", "M2"])
+            file = st.file_uploader("Fichier .xlsx", type=['xlsx'])
+            if file and st.button("Importer"):
+                df_excel = pd.read_excel(file)
+                for _, row in df_excel.iterrows():
+                    c.execute('INSERT INTO eleves (nom, prenom, universite, classe) VALUES (?,?,?,?)', 
+                              (row['nom'], row['prenom'], univ_choisie, classe_dest))
                 conn.commit()
-                st.warning(f"Note supprimée. Actualisez la page.")
-                st.rerun() # Relance l'app pour mettre à jour le tableau
-        else:
-            st.info("Aucune note enregistrée.")
+                st.success("Importé !")
 
-    with tab2:
-        st.write("Retrouvez ici les fichiers des devoirs :")
-        sujets_df = pd.read_sql('SELECT id, titre, matiere, fichier_path FROM sujets', conn)
-        
-        if not sujets_df.empty:
-            for index, row in sujets_df.iterrows():
-                col1, col2, col3 = st.columns([3, 1, 1])
-                col1.write(f"**{row['titre']}** ({row['matiere']})")
-                
-                # Bouton Ouvrir
-                if row['fichier_path'] and os.path.exists(row['fichier_path']):
-                    with open(row['fichier_path'], "rb") as f:
-                        col2.download_button(label="Ouvrir", data=f, file_name=os.path.basename(row['fichier_path']), key=f"open_{row['id']}")
-                
-                # Bouton Supprimer le sujet
-                if col3.button("Supprimer", key=f"del_sujet_{row['id']}"):
-                    c.execute('DELETE FROM sujets WHERE id = ?', (row['id'],))
-                    c.execute('DELETE FROM notes WHERE sujet_id = ?', (row['id'],)) # Supprime aussi les notes liées
+        # SECTION 4 : SUJETS
+        elif menu == "Gérer les Sujets":
+            st.subheader("📁 Documents")
+            tab_add, tab_view = st.tabs(["📤 Stocker", "🔎 Archives"])
+            with tab_add:
+                titre_s = st.text_input("Titre")
+                mat_s = st.text_input("Matière")
+                f_s = st.file_uploader("Fichier", type=['pdf', 'docx', 'xlsx', 'txt'])
+                if st.button("Sauvegarder") and f_s and titre_s:
+                    if not os.path.exists("archives"): os.makedirs("archives")
+                    path = os.path.join("archives", f_s.name)
+                    with open(path, "wb") as f: f.write(f_s.getbuffer())
+                    c.execute('INSERT INTO sujets (titre, matiere, universite, fichier_path) VALUES (?,?,?,?)', (titre_s, mat_s, univ_choisie, path))
                     conn.commit()
-                    if row['fichier_path'] and os.path.exists(row['fichier_path']):
-                        os.remove(row['fichier_path']) # Supprime le fichier physique
-                    st.rerun()
-        else:
-            st.info("Aucun sujet stocké.")
+                    st.success("Archivé !")
+            with tab_view:
+                sujets_df = pd.read_sql('SELECT id, titre, matiere, fichier_path FROM sujets WHERE universite = ?', conn, params=(univ_choisie,))
+                for index, row in sujets_df.iterrows():
+                    c1, c2 = st.columns([4, 1])
+                    c1.write(f"📄 {row['titre']} ({row['matiere']})")
+                    if os.path.exists(row['fichier_path']):
+                        with open(row['fichier_path'], "rb") as f:
+                            c2.download_button("Ouvrir", f, file_name=os.path.basename(row['fichier_path']), key=f"f_{row['id']}")
+
+        # SECTION 5 : SUPPRESSION
+        elif menu == "Suppression":
+            st.subheader("🗑️ Nettoyage")
+            option = st.selectbox("Cible", ["Une note spécifique", "Un sujet d'archive"])
+            if option == "Une note spécifique":
+                notes_list = pd.read_sql('''SELECT notes.id, eleves.nom, notes.titre_note FROM notes 
+                                            JOIN eleves ON notes.eleve_id = eleves.id 
+                                            WHERE eleves.universite = ?''', conn, params=(univ_choisie,))
+                if not notes_list.empty:
+                    to_del = st.selectbox("Note", notes_list.apply(lambda x: f"{x['id']} - {x['nom']} ({x['titre_note']})", axis=1))
+                    if st.button("Supprimer"):
+                        c.execute('DELETE FROM notes WHERE id = ?', (to_del.split(' - ')[0],))
+                        conn.commit()
+                        st.rerun()
+            elif option == "Un sujet d'archive":
+                sujets_list = pd.read_sql('SELECT id, titre FROM sujets WHERE universite = ?', conn, params=(univ_choisie,))
+                if not sujets_list.empty:
+                    to_del_s = st.selectbox("Sujet", sujets_list.apply(lambda x: f"{x['id']} - {x['titre']}", axis=1))
+                    if st.button("Supprimer Sujet"):
+                        res = c.execute('SELECT fichier_path FROM sujets WHERE id = ?', (to_del_s.split(' - ')[0],)).fetchone()
+                        if res and os.path.exists(res[0]): os.remove(res[0])
+                        c.execute('DELETE FROM sujets WHERE id = ?', (to_del_s.split(' - ')[0],))
+                        conn.commit()
+                        st.rerun()
